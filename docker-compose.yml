@@ -1,0 +1,92 @@
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: vigil-mongodb
+    restart: unless-stopped
+    stop_grace_period: 30s
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - vigil_mongo_data:/data/db
+    healthcheck:
+      test:
+        ["CMD-SHELL", "mongosh --quiet --eval \"try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongodb:27017'}]}).ok }\" | grep -q 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vigil-backend
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 35s
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      APP_NAME: "VIGIL AI"
+      APP_ENV: "local"
+      APP_VERSION: "1.0.0"
+      EVALUATION_ENGINE_VERSION: "vigil-engine-v1.0.0"
+      LOG_LEVEL: "INFO"
+      MONGODB_URI: "mongodb://mongodb:27017/?replicaSet=rs0"
+      MONGODB_DB_NAME: "vigil_ai"
+      CORS_ORIGINS: "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+      PIPELINE_WORKER_COUNT: "4"
+      MAX_REQUEST_BODY_BYTES: "${MAX_REQUEST_BODY_BYTES:-1048576}"
+      MAX_JSON_NESTING: "${MAX_JSON_NESTING:-64}"
+      MAX_TRANSCRIPT_CHARS: "${MAX_TRANSCRIPT_CHARS:-100000}"
+      MAX_TRANSCRIPT_TURNS: "${MAX_TRANSCRIPT_TURNS:-500}"
+      MAX_POLICY_REGEX_LENGTH: "${MAX_POLICY_REGEX_LENGTH:-512}"
+      MAX_POLICY_RULE_COUNT: "${MAX_POLICY_RULE_COUNT:-100}"
+      POLICY_REGEX_TIMEOUT_MS: "${POLICY_REGEX_TIMEOUT_MS:-25}"
+      POLICY_REGEX_BUDGET_MS: "${POLICY_REGEX_BUDGET_MS:-250}"
+      MAX_SEARCH_QUERY_CHARS: "${MAX_SEARCH_QUERY_CHARS:-256}"
+      SEARCH_QUERY_TIMEOUT_MS: "${SEARCH_QUERY_TIMEOUT_MS:-1000}"
+      MAX_CSV_EXPORT_ROWS: "${MAX_CSV_EXPORT_ROWS:-20000}"
+      SEED_SAMPLE_DATA: "true"
+      SEED_CONVERSATION_COUNT: "180"
+      AUTH_SECRET_KEY: "${AUTH_SECRET_KEY:?Set AUTH_SECRET_KEY in .env}"
+      AUTH_ADMIN_USERNAME: "${AUTH_ADMIN_USERNAME:?Set AUTH_ADMIN_USERNAME in .env}"
+      AUTH_ADMIN_PASSWORD: "${AUTH_ADMIN_PASSWORD:?Set AUTH_ADMIN_PASSWORD in .env}"
+      AUTH_VIEWER_USERNAME: "${AUTH_VIEWER_USERNAME:?Set AUTH_VIEWER_USERNAME in .env}"
+      AUTH_VIEWER_PASSWORD: "${AUTH_VIEWER_PASSWORD:?Set AUTH_VIEWER_PASSWORD in .env}"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: "/api/v1"
+    container_name: vigil-frontend
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "5173:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:80/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  vigil_mongo_data:
+
+
+
